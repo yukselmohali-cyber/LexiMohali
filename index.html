@@ -1,0 +1,1423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#fbf8f1" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/png" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <title>LexiBox — PDF Reader, Dictionary & Word Litter Box</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;1,6..72,400&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            serif: ['Newsreader', 'Georgia', 'serif'],
+            arabic: ['Cairo', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            paper: {
+              bg: '#f4efe6', sheet: '#fbf8f1', card: '#fdfbf7', tint: '#ebe3d5',
+              border: '#e2d8c5', ink: '#241f19', muted: '#6b6052', accent: '#3d5472', amber: '#3d5472',
+            },
+            amber: {
+              50: '#f1f5fa', 100: '#e3ebf4', 200: '#c9d7e8', 300: '#a9bdd6', 400: '#7f9bbd',
+              500: '#5b7ba3', 600: '#4a6689', 700: '#425b7c', 800: '#3d5472', 900: '#2f4259', 950: '#1f2c3c',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <style>
+    :root { --hdr: 50px; }
+    html, body { height: 100%; }
+    body { height: 100dvh; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+
+    .paper-desk-texture {
+      background-color: #f4efe6;
+      background-image: radial-gradient(rgba(120,100,75,.045) 1px, transparent 0), radial-gradient(rgba(160,130,95,.03) 1px, transparent 0);
+      background-size: 24px 24px; background-position: 0 0, 12px 12px;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #cfc3ae; border-radius: 9999px; }
+
+    /* ---------- PDF pages ---------- */
+    .pdf-page-container {
+      position: relative; margin: 0 auto 1rem auto; background: #fffdf9; border: 1px solid #e2d8c5;
+      box-shadow: 0 1px 2px rgba(45,35,20,.06), 0 10px 24px -8px rgba(45,35,20,.12);
+      border-radius: 4px; overflow: hidden; flex-shrink: 0;
+    }
+    .pdf-page-container:empty::after {
+      content: attr(data-page-number); position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font: italic 600 28px Newsreader, serif; color: #d9ccb4;
+    }
+    .pdf-canvas { display: block; user-select: none; filter: sepia(.06) contrast(.99); }
+    .text-layer { position: absolute; inset: 0; overflow: hidden; line-height: 1; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+    .text-item-span { position: absolute; white-space: pre; transform-origin: 0 0; color: transparent; display: block; }
+    .tappable-word { cursor: pointer; border-radius: 3px; transition: background-color .12s, box-shadow .12s; color: transparent; }
+    .tappable-word.active-word { background: rgba(74,102,137,.26); box-shadow: 0 0 0 2px rgba(61,84,114,.8); }
+    .tappable-word.saved-word-highlight { background: rgba(244,114,128,.22); border-bottom: 2px solid rgba(225,70,90,.75); }
+    @keyframes justSavedPulse { 0% { background: rgba(244,114,128,.5); box-shadow: 0 0 0 4px rgba(225,70,90,.35); } 100% { background: rgba(244,114,128,.22); box-shadow: 0 0 0 1px rgba(225,70,90,.15); } }
+    .tappable-word.just-saved-pulse { animation: justSavedPulse 1.1s cubic-bezier(.16,1,.3,1) forwards; }
+
+    /* ---------- Side panels (drawer on mobile, static columns on desktop) ---------- */
+    .side-panel { position: fixed; top: var(--hdr); bottom: 0; z-index: 40; transition: transform .22s cubic-bezier(.2,.8,.2,1); background: #fbf8f1; display: flex; flex-direction: column; }
+    #docsSidebar { left: 0; width: 288px; max-width: 86vw; transform: translateX(-102%); border-right: 1px solid #e2d8c5; }
+    #litterBoxSidebar { left: 0; right: 0; top: auto; height: 78dvh; transform: translateY(104%); border-top: 1px solid #e2d8c5; border-radius: 18px 18px 0 0; box-shadow: 0 -12px 30px -10px rgba(45,35,20,.25); padding-bottom: env(safe-area-inset-bottom); }
+    .side-panel[data-open="1"] { transform: none; }
+    @media (min-width: 1024px) {
+      .side-panel { position: static; transform: none !important; box-shadow: none !important; height: auto !important; border-radius: 0 !important; flex-shrink: 0; }
+      #docsSidebar { width: 272px; }
+      #litterBoxSidebar { width: 340px; border-top: 0; border-left: 1px solid #e2d8c5; padding-bottom: 0; }
+      .side-panel[data-open="0"] { display: none; }
+    }
+    @media (min-width: 1280px) { #litterBoxSidebar { width: 370px; } }
+
+    /* ---------- Popover: floating on desktop, bottom sheet on phones ---------- */
+    #translationPopover.sheet { left: 0 !important; right: 0; bottom: 0; top: auto !important; width: auto; border-radius: 18px 18px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
+
+    /* ---------- Compact Litter Box ---------- */
+    .lb-group { background: #fdfbf7; border: 1px solid #e2d8c5; border-radius: 10px; overflow: hidden; }
+    .lb-group.current { border-color: rgba(61,84,114,.5); }
+    .lb-ghead { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; font: 700 11px/1.2 Newsreader, serif; color: #241f19; background: #f7f2e8; text-align: left; cursor: pointer; }
+    .lb-ghead .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .lb-ghead .n { font: 700 9.5px/1 'JetBrains Mono', monospace; background: #ebe3d5; border-radius: 9999px; padding: 2px 6px; }
+    .lb-ghead svg { width: 12px; height: 12px; color: #6b6052; flex-shrink: 0; }
+    .lb-row { padding: 4px 8px; border-top: 1px solid #eee6d6; cursor: pointer; }
+    .lb-row:active { background: #f8f3e9; }
+    @media (hover: hover) { .lb-row:hover { background: #f8f3e9; } }
+    .lb-row.just-saved { animation: rowFlash 1.4s ease-out; }
+    @keyframes rowFlash { 0% { background: #fde4e7; box-shadow: inset 3px 0 0 #e11d48; } 100% { background: transparent; box-shadow: inset 3px 0 0 transparent; } }
+    .lb-main { display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .lb-word { display: flex; align-items: baseline; gap: 4px; min-width: 0; flex: 1; }
+    .lb-w { font: 700 12.5px/1.25 Newsreader, serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lb-pos { font: 500 8.5px/1 Inter, sans-serif; color: #6b6052; background: #ebe3d5; padding: 2px 4px; border-radius: 4px; flex-shrink: 0; }
+    .lb-ar { font: 700 11px/1.3 Cairo, sans-serif; background: rgba(201,215,232,.6); padding: 0 5px; border-radius: 4px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }
+    .lb-def { font: 400 10.5px/1.3 Inter, sans-serif; color: #6b6052; margin-top: 1px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+    .lb-row.open .lb-def { -webkit-line-clamp: unset; }
+    .lb-acts { display: none; gap: 0; flex-shrink: 0; margin-right: -3px; }
+    .lb-row.open .lb-acts { display: flex; }
+    @media (hover: hover) { .lb-row:hover .lb-acts { display: flex; } }
+    .lb-btn { padding: 5px; border-radius: 6px; color: #6b6052; }
+    .lb-btn:hover { background: #ebe3d5; color: #3d5472; }
+    .lb-btn.del:hover { background: #ffe4e6; color: #be123c; }
+    .lb-btn svg { width: 13px; height: 13px; }
+    .lb-detail { margin-top: 3px; display: flex; flex-direction: column; gap: 3px; }
+    .lb-chips { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+    .lb-chips .k { font: 700 8.5px/1 Inter, sans-serif; letter-spacing: .06em; color: #2f4259; background: rgba(227,235,244,.95); padding: 2px 4px; border-radius: 4px; }
+    .lb-chip { font: 500 9.5px/1 Inter, sans-serif; padding: 3px 5px; border-radius: 4px; background: #f4efe6; border: 1px solid #e2d8c5; cursor: pointer; }
+    .lb-chip:hover { background: #e3ebf4; }
+    .lb-ctx { font: italic 400 10px/1.4 Inter, sans-serif; color: #6b6052; background: #f4efe6; border-radius: 5px; padding: 3px 6px; }
+    .book-only .lb-ghead { display: none; }
+    .lb-sec { font: 700 8.5px/1 Inter, sans-serif; letter-spacing: .06em; color: #2f4259; background: rgba(227,235,244,.95); padding: 2px 4px; border-radius: 4px; }
+    .lb-colloc { font: 500 9.5px/1 Inter, sans-serif; padding: 3px 5px; border-radius: 4px; background: #fff; border: 1px solid #c9d7e8; color: #2f4259; }
+    .lb-use { font: 400 10px/1.35 Inter, sans-serif; color: #241f19; padding-left: 9px; position: relative; }
+    .lb-use::before { content: "•"; position: absolute; left: 0; color: #4a6689; }
+    .lb-use b { font: 700 8px/1 Inter, sans-serif; color: #6b6052; text-transform: uppercase; margin-right: 3px; }
+    .lb-use i { color: #6b6052; }
+    .ctx-mark { background: rgba(254,205,211,.85); color: #241f19; font-weight: 600; padding: 0 2px; border-radius: 3px; font-style: normal; }
+
+    /* ---------- Flashcards ---------- */
+    .perspective-1000 { perspective: 1000px; }
+    .transform-style-3d { transform-style: preserve-3d; }
+    .backface-hidden { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+    .rotate-y-180 { transform: rotateY(180deg); }
+    @keyframes popIn { 0% { opacity: 0; transform: translateY(5px) scale(.97); } 100% { opacity: 1; transform: none; } }
+    .animate-pop-in { animation: popIn .15s cubic-bezier(.16,1,.3,1) forwards; }
+    .line-2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    button { touch-action: manipulation; }
+  </style>
+</head>
+<body class="bg-paper-bg text-paper-ink font-sans antialiased flex flex-col overflow-hidden selection:bg-amber-200/80">
+
+  <!-- HEADER -->
+  <header class="bg-paper-sheet border-b border-paper-border px-2 sm:px-4 h-12 flex items-center justify-between gap-2 shrink-0 z-30" style="padding-top:env(safe-area-inset-top)">
+    <div class="flex items-center gap-1.5 sm:gap-3 min-w-0">
+      <button id="toggleDocsBtn" type="button" class="p-2 rounded-xl text-paper-muted hover:bg-paper-tint/70 hover:text-paper-ink transition flex items-center gap-1.5" title="Bookshelf" aria-label="Bookshelf">
+        <i data-lucide="library" class="w-5 h-5"></i>
+        <span class="hidden md:inline text-xs font-semibold">Bookshelf</span>
+      </button>
+      <div class="flex items-center gap-2 min-w-0">
+        <div class="w-7 h-7 rounded-lg bg-amber-100 border border-amber-200 text-amber-800 flex items-center justify-center shrink-0"><i data-lucide="book-open" class="w-4 h-4"></i></div>
+        <span class="font-serif font-bold tracking-tight text-lg">LexiBox</span>
+        <span id="currentDocBadge" class="hidden md:inline-block text-xs font-medium bg-paper-tint/80 border border-paper-border text-paper-muted px-2.5 py-0.5 rounded-full truncate max-w-[220px]">No book open</span>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-1.5 shrink-0">
+      <label class="cursor-pointer bg-amber-800 hover:bg-amber-900 active:scale-[.98] text-amber-50 text-xs font-semibold px-2.5 sm:px-3 py-2 rounded-xl transition flex items-center gap-1.5" title="Open PDF">
+        <i data-lucide="file-up" class="w-4 h-4"></i><span class="hidden sm:inline">Open PDF</span>
+        <input type="file" id="pdfFileInput" accept="application/pdf" class="hidden" />
+      </label>
+      <button id="toggleLitterBoxBtn" type="button" class="bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-950 text-xs font-semibold px-2.5 sm:px-3 py-2 rounded-xl transition flex items-center gap-1.5" aria-label="Dictionary and Litter Box">
+        <i data-lucide="book-a" class="w-4 h-4 text-rose-700"></i>
+        <span class="hidden xl:inline">Dictionary &amp; Box</span>
+        <span id="totalSavedBadge" class="bg-rose-600 text-white text-[11px] font-bold px-1.5 rounded-full min-w-[20px] text-center leading-5">0</span>
+      </button>
+    </div>
+  </header>
+  <div class="h-0.5 bg-paper-border/70 shrink-0"><div id="progressFill" class="h-full bg-amber-700 transition-all duration-300" style="width:0"></div></div>
+
+  <!-- WORKSPACE -->
+  <div class="flex-1 flex overflow-hidden relative min-h-0">
+
+    <!-- Backdrop for mobile drawers -->
+    <div id="backdrop" class="hidden fixed inset-0 z-30 bg-stone-900/35 lg:hidden" style="top:var(--hdr)"></div>
+
+    <!-- BOOKSHELF -->
+    <aside id="docsSidebar" class="side-panel" data-open="0">
+      <div class="p-3 border-b border-paper-border flex items-center justify-between">
+        <div>
+          <h2 class="font-serif font-bold text-base flex items-center gap-1.5"><i data-lucide="bookmark" class="w-4 h-4 text-amber-800"></i>My Bookshelf</h2>
+          <p class="text-[11px] text-paper-muted mt-0.5">Saved locally in your browser</p>
+        </div>
+        <button id="closeDocsSidebarBtn" type="button" class="lg:hidden p-2 rounded-lg text-paper-muted hover:bg-paper-tint" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-3 space-y-2 border-b border-paper-border bg-paper-bg/60">
+        <label class="w-full py-2 px-3 rounded-xl bg-amber-800 hover:bg-amber-900 text-amber-50 text-xs font-semibold transition flex items-center justify-center gap-2 cursor-pointer">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>Add PDF to Shelf
+          <input type="file" id="sidebarPdfInput" accept="application/pdf" class="hidden" />
+        </label>
+        <button id="loadDemoPdfSidebarBtn" type="button" class="w-full py-2 px-3 rounded-xl bg-paper-card hover:bg-paper-tint/70 border border-paper-border text-xs font-semibold transition flex items-center justify-center gap-2">
+          <i data-lucide="sparkles" class="w-3.5 h-3.5 text-amber-700"></i>Open Sample Essay PDF
+        </button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-3 space-y-1.5" id="pdfLibraryList"></div>
+      <div class="p-3 m-3 rounded-xl bg-amber-100/70 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
+        <span class="font-semibold text-paper-ink block mb-0.5">Instant cached dictionary</span>
+        Looked-up words are cached on this device, so repeat taps open instantly, even offline.
+      </div>
+    </aside>
+
+    <!-- READER -->
+    <div class="flex-1 relative min-w-0">
+      <main id="readerScrollContainer" class="absolute inset-0 overflow-auto paper-desk-texture p-3 sm:p-6 flex flex-col">
+
+        <div id="emptyReaderState" class="max-w-lg w-full my-auto mx-auto bg-paper-sheet rounded-2xl border border-paper-border p-5 sm:p-8 text-center shadow-sm">
+          <div class="w-12 h-12 rounded-2xl bg-amber-100/80 border border-amber-200 text-amber-800 flex items-center justify-center mx-auto mb-4"><i data-lucide="book-open-text" class="w-6 h-6"></i></div>
+          <h1 class="font-serif text-2xl sm:text-3xl font-bold tracking-tight">Read like paper. Define in a tap.</h1>
+          <p class="text-sm text-paper-muted mt-2.5 leading-relaxed">Open any PDF or launch the sample essay. Tap any word for an instant definition, synonyms, Arabic meaning and audio, then tuck new words into your <span class="font-semibold text-rose-900 bg-rose-100 px-1.5 py-0.5 rounded">Word Litter Box</span>.</p>
+          <div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <button id="loadDemoPdfHeroBtn" type="button" class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-amber-800 hover:bg-amber-900 text-amber-50 text-sm font-semibold transition flex items-center justify-center gap-2"><i data-lucide="sparkles" class="w-4 h-4"></i>Read Sample Essay</button>
+            <label class="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-paper-card hover:bg-paper-tint/80 border border-paper-border text-sm font-semibold transition flex items-center justify-center gap-2 cursor-pointer"><i data-lucide="file-up" class="w-4 h-4"></i>Choose PDF File<input type="file" id="heroPdfInput" accept="application/pdf" class="hidden" /></label>
+          </div>
+          <div class="mt-6 pt-5 border-t border-paper-border grid grid-cols-3 gap-2 text-left">
+            <div class="p-2 rounded-xl bg-white border border-paper-border"><div class="font-serif font-bold text-amber-900 text-xs mb-0.5">1. Tap</div><div class="text-[11px] text-paper-muted">Every word is clickable.</div></div>
+            <div class="p-2 rounded-xl bg-white border border-paper-border"><div class="font-serif font-bold text-amber-900 text-xs mb-0.5">2. Learn</div><div class="text-[11px] text-paper-muted">EN, synonyms &amp; Arabic.</div></div>
+            <div class="p-2 rounded-xl bg-rose-50 border border-rose-200"><div class="font-serif font-bold text-rose-900 text-xs mb-0.5">3. Save</div><div class="text-[11px] text-paper-muted">Auto-highlighted in the PDF.</div></div>
+          </div>
+        </div>
+
+        <div id="pdfLoadingState" class="hidden my-auto mx-auto flex flex-col items-center gap-3 text-paper-muted">
+          <div class="w-8 h-8 border-4 border-amber-200 border-t-amber-800 rounded-full animate-spin"></div>
+          <p class="font-serif text-sm italic">Typesetting pages...</p>
+        </div>
+
+        <div id="pdfPagesWrapper" class="hidden w-max min-w-full flex flex-col items-center shrink-0 pb-24"></div>
+      </main>
+
+      <!-- Floating page / zoom pill -->
+      <div id="pdfControlsBar" class="hidden absolute bottom-3 left-1/2 -translate-x-1/2 z-20 items-center gap-0.5 bg-paper-sheet/95 backdrop-blur border border-paper-border rounded-full px-1.5 py-1 shadow-lg" style="margin-bottom:env(safe-area-inset-bottom)">
+        <button id="zoomOutBtn" type="button" class="p-2 rounded-full hover:bg-paper-tint text-paper-muted" aria-label="Zoom out"><i data-lucide="zoom-out" class="w-4 h-4"></i></button>
+        <button id="prevPageBtn" type="button" class="p-2 rounded-full hover:bg-paper-tint text-paper-muted" aria-label="Previous page"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+        <div class="text-xs font-semibold px-1 select-none whitespace-nowrap font-mono min-w-[52px] text-center"><span id="pageNumDisplay">1</span> / <span id="pageCountDisplay">1</span></div>
+        <button id="nextPageBtn" type="button" class="p-2 rounded-full hover:bg-paper-tint text-paper-muted" aria-label="Next page"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
+        <button id="zoomInBtn" type="button" class="p-2 rounded-full hover:bg-paper-tint text-paper-muted" aria-label="Zoom in"><i data-lucide="zoom-in" class="w-4 h-4"></i></button>
+      </div>
+    </div>
+
+    <!-- DICTIONARY & LITTER BOX (bottom sheet on mobile, column on desktop) -->
+    <aside id="litterBoxSidebar" class="side-panel" data-open="0">
+      <div class="lg:hidden flex justify-center pt-1.5"><div class="w-9 h-1 rounded-full bg-paper-border"></div></div>
+      <div class="px-3 pt-2 pb-2 border-b border-paper-border bg-paper-bg/70 flex items-center justify-between gap-2">
+        <div class="grid grid-cols-2 gap-1 bg-paper-tint/90 border border-paper-border p-1 rounded-xl flex-1">
+          <button id="tabDictionaryBtn" type="button" class="py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5"><i data-lucide="book-a" class="w-3.5 h-3.5 text-amber-800"></i><span>Dictionary</span></button>
+          <button id="tabLitterBoxBtn" type="button" class="py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5"><i data-lucide="inbox" class="w-3.5 h-3.5 text-amber-700"></i><span>Litter Box</span><span id="tabLitterCount" class="text-[10px] font-bold px-1.5 rounded-full bg-rose-100 text-rose-900">0</span></button>
+        </div>
+        <button id="closeLitterBoxBtn" type="button" class="lg:hidden p-2 rounded-lg text-paper-muted hover:bg-paper-tint" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+
+      <!-- Dictionary -->
+      <div id="dictionaryPanel" class="flex-1 flex flex-col overflow-hidden min-h-0">
+        <div class="p-2.5 border-b border-paper-border bg-paper-sheet">
+          <form id="dictSearchForm" class="flex items-center gap-1.5">
+            <div class="relative flex-1">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-amber-800 absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input id="dictSearchInput" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Type any English word..." class="w-full pl-8 pr-7 py-2 text-base sm:text-xs bg-paper-bg border border-paper-border rounded-xl focus:outline-none focus:border-amber-700 focus:bg-paper-card placeholder:text-paper-muted/70 font-medium" />
+              <button type="button" id="clearDictInputBtn" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-paper-muted p-0.5" aria-label="Clear"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+            </div>
+            <button type="submit" class="px-3 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-amber-50 text-xs font-semibold transition">Define</button>
+          </form>
+          <div id="recentLookupsBar" class="hidden mt-2 items-center gap-1.5 overflow-x-auto pb-0.5">
+            <span class="text-[10px] uppercase tracking-wider font-semibold text-paper-muted shrink-0">Recent</span>
+            <div id="recentLookupsChips" class="flex items-center gap-1"></div>
+          </div>
+        </div>
+        <div id="dictionaryResultArea" class="flex-1 overflow-y-auto p-3 space-y-3"></div>
+      </div>
+
+      <!-- Litter Box -->
+      <div id="litterBoxPanel" class="hidden flex-1 flex-col overflow-hidden min-h-0">
+        <div class="px-2.5 py-2 border-b border-paper-border bg-paper-sheet flex items-center gap-1.5">
+          <div class="relative flex-1">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-paper-muted absolute left-2.5 top-1/2 -translate-y-1/2"></i>
+            <input id="litterSearchInput" type="text" placeholder="Filter words, synonyms..." class="w-full pl-8 pr-2.5 py-1.5 text-base sm:text-xs bg-paper-bg border border-paper-border rounded-lg focus:outline-none focus:border-amber-700 focus:bg-paper-card" />
+          </div>
+          <button id="openFlashcardsBtn" type="button" class="px-2.5 py-2 rounded-lg bg-amber-800 hover:bg-amber-900 text-amber-50 text-[11px] font-semibold flex items-center gap-1 shrink-0"><i data-lucide="layers" class="w-3 h-3"></i>Cards</button>
+          <button id="exportCsvBtn" type="button" class="p-2 rounded-lg text-paper-muted hover:bg-paper-tint border border-paper-border shrink-0" title="Export CSV" aria-label="Export CSV"><i data-lucide="download" class="w-3.5 h-3.5"></i></button>
+        </div>
+        <div id="litterScopeBar" class="hidden px-2.5 py-1.5 border-b border-paper-border bg-paper-sheet items-center justify-between gap-2">
+          <span id="litterScopeName" class="text-[10px] font-semibold text-paper-muted truncate"></span>
+          <button id="litterScopeToggle" type="button" class="text-[10px] font-semibold px-2 py-1 rounded-md bg-paper-tint hover:bg-paper-border/70 shrink-0"></button>
+        </div>
+        <div id="litterBoxGroupsContainer" class="flex-1 overflow-y-auto p-2 space-y-2 bg-paper-bg/50"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- TAP POPOVER -->
+  <div id="translationPopover" class="hidden fixed z-50 w-[345px] bg-paper-card rounded-2xl shadow-2xl border border-paper-border p-3.5 animate-pop-in">
+    <div class="flex items-start justify-between gap-2">
+      <div class="min-w-0 flex items-center gap-1.5 flex-wrap">
+        <h3 id="popoverWord" class="font-serif text-lg font-bold tracking-tight">word</h3>
+        <span id="popoverPos" class="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-paper-tint text-paper-muted">noun</span>
+        <span id="popoverPronunciation" class="text-[11px] text-paper-muted font-mono"></span>
+      </div>
+      <div class="flex items-center gap-0.5 shrink-0">
+        <button id="speakWordBtn" type="button" class="p-2 rounded-lg text-paper-muted hover:text-amber-800 hover:bg-paper-tint" aria-label="Listen"><i data-lucide="volume-2" class="w-4 h-4"></i></button>
+        <button id="closePopoverBtn" type="button" class="p-2 rounded-lg text-paper-muted hover:bg-paper-tint" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+    </div>
+    <div class="mt-2 p-2.5 rounded-xl bg-paper-bg border border-paper-border min-h-[76px] flex flex-col justify-center">
+      <div id="popoverLoading" class="flex items-center gap-2 text-xs text-amber-800 font-medium"><div class="w-3.5 h-3.5 border-2 border-amber-200 border-t-amber-800 rounded-full animate-spin"></div><span>Looking up definition...</span></div>
+      <div id="popoverResultContent" class="hidden space-y-1.5">
+        <div class="flex items-center justify-between gap-2 border-b border-paper-border/80 pb-1">
+          <span class="text-[9.5px] font-bold uppercase tracking-wider text-amber-900 bg-amber-200/70 px-1.5 rounded">AR</span>
+          <div id="popoverArabic" class="text-base font-bold font-arabic leading-snug text-right" dir="rtl"></div>
+        </div>
+        <div class="text-xs leading-snug"><span class="text-[9.5px] font-bold uppercase tracking-wider text-paper-muted bg-paper-tint px-1.5 rounded mr-1">EN</span><span id="popoverEnglish" class="font-medium"></span></div>
+        <div id="popoverSynRow" class="flex items-center flex-wrap gap-1 pt-0.5"><span class="text-[9.5px] font-bold uppercase tracking-wider text-paper-muted mr-0.5">SYN</span><div id="popoverSynonyms" class="flex flex-wrap gap-1"></div></div>
+      </div>
+    </div>
+    <p id="popoverContext" class="mt-2 text-[11px] text-paper-muted italic bg-paper-bg/60 px-2.5 py-1.5 rounded-lg border border-paper-border/70 line-2"></p>
+    <div class="mt-2.5 pt-2 border-t border-paper-border flex items-center gap-1.5">
+      <button id="openInDictPopoverBtn" type="button" class="py-2.5 px-3 rounded-xl bg-paper-tint hover:bg-paper-border/70 font-semibold text-xs transition flex items-center gap-1 shrink-0"><i data-lucide="book-a" class="w-3.5 h-3.5 text-amber-800"></i>Full Entry</button>
+      <button id="saveToLitterBoxBtn" type="button" class="flex-1 py-2.5 px-3 rounded-xl bg-amber-800 text-amber-50 font-semibold text-xs transition flex items-center justify-center gap-1.5"><i data-lucide="bookmark-plus" class="w-3.5 h-3.5"></i><span id="saveBtnLabel">Save to Litter Box</span></button>
+    </div>
+  </div>
+
+  <!-- FLASHCARDS -->
+  <div id="flashcardModal" class="hidden fixed inset-0 z-[60] bg-stone-900/50 flex items-center justify-center p-3">
+    <div class="bg-paper-sheet rounded-3xl max-w-md w-full p-4 sm:p-6 shadow-2xl border border-paper-border animate-pop-in" style="max-height:94dvh;overflow:auto">
+      <div class="flex items-center justify-between gap-2 pb-3 border-b border-paper-border">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-xl bg-amber-100 border border-amber-200 text-amber-800 flex items-center justify-center"><i data-lucide="layers" class="w-4 h-4"></i></div>
+          <div><h3 class="font-serif font-bold text-base">Index Card Review</h3><p class="text-[11px] text-paper-muted">Tap card to flip · swipe or use arrows</p></div>
+        </div>
+        <button id="closeFlashcardModalBtn" type="button" class="p-2 rounded-lg text-paper-muted hover:bg-paper-tint" aria-label="Close"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="mt-3 flex gap-2">
+        <select id="flashcardPdfFilter" class="flex-1 text-xs font-medium bg-paper-bg border border-paper-border rounded-xl px-3 py-2 focus:outline-none focus:border-amber-700"><option value="ALL">All Books</option></select>
+        <button id="fcShuffleBtn" type="button" class="px-3 rounded-xl bg-paper-tint hover:bg-paper-border/70 text-xs font-semibold flex items-center gap-1"><i data-lucide="shuffle" class="w-3.5 h-3.5"></i>Shuffle</button>
+      </div>
+      <div id="flashcardStage" class="mt-4 h-60 perspective-1000 cursor-pointer select-none">
+        <div id="flashcardInner" class="relative w-full h-full transition-transform duration-500 transform-style-3d">
+          <div class="absolute inset-0 backface-hidden bg-paper-card border border-paper-border rounded-2xl p-5 flex flex-col items-center justify-center text-center">
+            <span id="fcSourceBadge" class="text-[10px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-paper-bg border border-paper-border text-paper-muted mb-3 max-w-[85%] truncate"></span>
+            <div id="fcFrontWord" class="font-serif text-3xl font-bold tracking-tight"></div>
+            <div id="fcFrontPhonetic" class="text-xs font-mono text-paper-muted mt-1"></div>
+            <p id="fcFrontContext" class="text-xs text-paper-muted italic mt-3 line-2 max-w-xs"></p>
+            <span class="mt-auto text-[11px] text-amber-800 font-medium flex items-center gap-1"><i data-lucide="rotate-cw" class="w-3 h-3"></i>Tap to flip</span>
+          </div>
+          <div class="absolute inset-0 backface-hidden rotate-y-180 bg-stone-900 text-paper-sheet rounded-2xl p-5 flex flex-col items-center justify-center text-center border border-stone-700">
+            <span class="text-[10px] uppercase tracking-widest text-amber-300/90 font-semibold">Definition &amp; Translation</span>
+            <div id="fcBackArabic" class="text-2xl font-bold font-arabic mt-1 text-amber-300" dir="rtl"></div>
+            <p id="fcBackEnglish" class="text-xs text-stone-200 mt-1.5 leading-relaxed max-w-xs font-medium"></p>
+            <div id="fcBackSynonyms" class="flex flex-wrap justify-center gap-1 mt-2"></div>
+            <p id="fcBackContext" class="text-[11px] text-stone-400 italic mt-2.5 pt-2 border-t border-stone-700 line-2 max-w-xs"></p>
+          </div>
+        </div>
+      </div>
+      <div class="mt-4 flex items-center justify-between">
+        <button id="fcPrevBtn" type="button" class="px-3.5 py-2 rounded-xl bg-paper-tint hover:bg-paper-border/70 text-xs font-semibold flex items-center gap-1"><i data-lucide="arrow-left" class="w-3.5 h-3.5"></i>Prev</button>
+        <span id="fcCounter" class="text-xs font-mono font-bold text-paper-muted">1 / 1</span>
+        <button id="fcNextBtn" type="button" class="px-3.5 py-2 rounded-xl bg-amber-800 hover:bg-amber-900 text-amber-50 text-xs font-semibold flex items-center gap-1">Next<i data-lucide="arrow-right" class="w-3.5 h-3.5"></i></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastContainer" class="fixed left-1/2 -translate-x-1/2 z-[70] flex flex-col gap-2 pointer-events-none items-center" style="bottom:calc(72px + env(safe-area-inset-bottom))"></div>
+
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    }
+    const $ = (id) => document.getElementById(id);
+    const isDesktop = () => window.innerWidth >= 1024;
+    function refreshIcons() { if (window.lucide && typeof lucide.createIcons === "function") lucide.createIcons(); }
+
+    // =========================================================================
+    // 1. STATE
+    // =========================================================================
+    const STORAGE_KEYS = {
+      SAVED_WORDS: "lexibox_saved_words_v2",
+      DICT_CACHE: "lexibox_dict_cache_v2",
+      RECENT_LOOKUPS: "lexibox_recent_lookups_v2",
+      SAVED_DOCS_META: "lexibox_saved_docs_meta_v2",
+      PROGRESS: "lexibox_progress_v2"
+    };
+
+    const state = {
+      pdfDoc: null, currentPdfId: null, currentPdfName: null, numPages: 0, currentPage: 1,
+      zoom: 1, fit: 1, gen: 0, extras: {}, extrasPending: {}, litterScope: "book", observer: null, pageEls: [], rebuilding: false, lastWidth: 0,
+      savedWords: [], savedDocs: [], localPdfBuffers: {}, collapsedGroups: {}, expandedWords: {},
+      progress: {}, activeSelection: null, activeDictEntry: null, lastSavedWordId: null,
+      recentLookups: [], flashcards: [], flashcardIndex: 0, flashcardFlipped: false
+    };
+
+    function safeSet(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (_) {} }
+    function safeGet(key, fallback) { try { const r = localStorage.getItem(key); return r ? JSON.parse(r) : fallback; } catch (_) { return fallback; } }
+
+    // =========================================================================
+    // 2. DICTIONARY (cache, offline glossary, free APIs with timeouts)
+    // =========================================================================
+    const DictCache = {
+      memory: new Map(), timer: null,
+      load() { Object.entries(safeGet(STORAGE_KEYS.DICT_CACHE, {})).forEach(([k, v]) => this.memory.set(k, v)); },
+      get(w) { return this.memory.get(w.toLowerCase()) || null; },
+      set(w, entry) {
+        this.memory.delete(w.toLowerCase());
+        this.memory.set(w.toLowerCase(), entry);
+        while (this.memory.size > 300) this.memory.delete(this.memory.keys().next().value);
+        clearTimeout(this.timer);
+        this.timer = setTimeout(() => safeSet(STORAGE_KEYS.DICT_CACHE, Object.fromEntries(this.memory)), 400);
+      }
+    };
+
+    const BUILTIN_GLOSSARY = {
+      serendipity: { word: "serendipity", phonetic: "/ˌsɛr.ənˈdɪp.ə.ti/", audio: "", arabic: "صدفة سعيدة", meanings: [{ partOfSpeech: "noun", definitions: [{ definition: "The occurrence of finding valuable or agreeable things not sought for.", example: "A fortunate stroke of serendipity brought the two researchers together." }], synonyms: ["fortuity", "good fortune", "luck"], antonyms: ["misfortune"] }] },
+      ephemeral: { word: "ephemeral", phonetic: "/ɪˈfɛm.ər.əl/", audio: "", arabic: "عابر / سريع الزوال", meanings: [{ partOfSpeech: "adjective", definitions: [{ definition: "Lasting for a very short, fleeting period of time.", example: "Fashions are ephemeral, changing with every season." }], synonyms: ["fleeting", "transient", "short-lived"], antonyms: ["permanent", "enduring"] }] },
+      tapestry: { word: "tapestry", phonetic: "/ˈtæp.ə.stri/", audio: "", arabic: "نسيج متداخل", meanings: [{ partOfSpeech: "noun", definitions: [{ definition: "A rich, intricate combination of interconnected things or events.", example: "Language is a living tapestry of human history." }], synonyms: ["mosaic", "fabric", "weave"], antonyms: [] }] },
+      nuance: { word: "nuance", phonetic: "/ˈnjuː.ɑːns/", audio: "", arabic: "فارق دقيق", meanings: [{ partOfSpeech: "noun", definitions: [{ definition: "A subtle difference in or shade of meaning, expression, or sound.", example: "She listened closely to every nuance of his voice." }], synonyms: ["subtlety", "shade", "distinction"], antonyms: [] }] },
+      elusive: { word: "elusive", phonetic: "/ɪˈluː.sɪv/", audio: "", arabic: "مراوغ / صعب المنال", meanings: [{ partOfSpeech: "adjective", definitions: [{ definition: "Difficult to find, catch, or achieve.", example: "Success remained elusive despite years of effort." }], synonyms: ["evasive", "subtle", "intangible"], antonyms: ["accessible", "obvious"] }] },
+      luminescence: { word: "luminescence", phonetic: "/ˌluː.mɪˈnɛs.əns/", audio: "", arabic: "توهّج / إشعاع", meanings: [{ partOfSpeech: "noun", definitions: [{ definition: "The emission of soft light not caused by heat.", example: "The luminescence of fireflies lit the summer dusk." }], synonyms: ["glow", "radiance", "shimmer"], antonyms: ["darkness"] }] },
+      resilience: { word: "resilience", phonetic: "/rɪˈzɪl.jəns/", audio: "", arabic: "مرونة / صلابة", meanings: [{ partOfSpeech: "noun", definitions: [{ definition: "The capacity to withstand or recover quickly from difficulties.", example: "Resilience grows with every challenge overcome." }], synonyms: ["toughness", "adaptability", "grit"], antonyms: ["fragility"] }] },
+      eloquence: { word: "eloquence", phonetic: "/ˈɛl.ə.kwəns/", audio: "", arabic: "فصاحة / بلاغة", meanings: [{ partOfSpeech: "noun", definitions: [{ definition: "Fluent or persuasive speaking or writing.", example: "She spoke with remarkable clarity and eloquence." }], synonyms: ["fluency", "articulacy", "expressiveness"], antonyms: ["inarticulateness"] }] },
+      curiosity: { word: "curiosity", phonetic: "/ˌkjʊə.riˈɒs.ə.ti/", audio: "", arabic: "فضول / حب الاستطلاع", meanings: [{ partOfSpeech: "noun", definitions: [{ definition: "A strong desire to know or learn something.", example: "Intellectual curiosity drives lifelong discovery." }], synonyms: ["inquisitiveness", "interest", "wonder"], antonyms: ["apathy", "indifference"] }] }
+    };
+
+    function extractUniqueSynonyms(meanings, excludeWord = "", limit = 4) {
+      const ex = (excludeWord || "").toLowerCase(); const seen = new Set(); const out = [];
+      (meanings || []).forEach((m) => {
+        [...(m.synonyms || []), ...(m.definitions || []).flatMap((d) => d.synonyms || [])].forEach((raw) => {
+          const s = String(raw || "").trim().toLowerCase();
+          if (s && s !== ex && !seen.has(s)) { seen.add(s); out.push(s); }
+        });
+      });
+      return out.slice(0, limit);
+    }
+
+    async function fetchJson(url, ms = 6000) {
+      const ac = new AbortController(); const t = setTimeout(() => ac.abort(), ms);
+      try { const r = await fetch(url, { signal: ac.signal }); if (!r.ok) return null; return await r.json(); }
+      catch (_) { return null; } finally { clearTimeout(t); }
+    }
+
+    // Try simple base forms for inflected words (running -> run, studies -> study)
+    function candidateForms(w) {
+      const c = [w];
+      if (/ies$/.test(w) && w.length > 4) c.push(w.slice(0, -3) + "y");
+      if (/(sses|ches|shes|xes)$/.test(w)) c.push(w.slice(0, -2));
+      if (/s$/.test(w) && !/ss$/.test(w) && w.length > 3) c.push(w.slice(0, -1));
+      if (/ing$/.test(w) && w.length > 5) { c.push(w.slice(0, -3)); c.push(w.slice(0, -3) + "e"); if (/(.)\1ing$/.test(w)) c.push(w.slice(0, -4)); }
+      if (/ed$/.test(w) && w.length > 4) { c.push(w.slice(0, -2)); c.push(w.slice(0, -1)); if (/(.)\1ed$/.test(w)) c.push(w.slice(0, -3)); if (/ied$/.test(w)) c.push(w.slice(0, -3) + "y"); }
+      if (/ly$/.test(w) && w.length > 4) c.push(w.slice(0, -2));
+      return [...new Set(c)].slice(0, 4);
+    }
+
+    async function lookupWordFast(rawWord) {
+      const clean = cleanWordToken(rawWord || "").toLowerCase().trim();
+      if (!clean) return null;
+
+      const cached = DictCache.get(clean);
+      if (cached && cached.meanings && cached.meanings.length) return cached;
+
+      if (BUILTIN_GLOSSARY[clean]) {
+        const e = { ...BUILTIN_GLOSSARY[clean], synonyms: extractUniqueSynonyms(BUILTIN_GLOSSARY[clean].meanings, clean, 4) };
+        DictCache.set(clean, e); return e;
+      }
+
+      let phonetic = `/${clean}/`, audio = "", meanings = [], arabic = "";
+      const arPromise = fetchJson(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean)}&langpair=en|ar`);
+
+      for (const form of candidateForms(clean)) {
+        const entries = await fetchJson(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(form)}`);
+        const first = Array.isArray(entries) ? entries[0] : null;
+        if (first) {
+          phonetic = first.phonetic || (first.phonetics || []).find((p) => p.text)?.text || phonetic;
+          audio = (first.phonetics || []).find((p) => p.audio)?.audio || "";
+          meanings = first.meanings || [];
+          break;
+        }
+      }
+
+      const arJson = await arPromise;
+      if (arJson && arJson.responseStatus === 200) {
+        const t = (arJson.responseData?.translatedText || "").trim();
+        if (t && t.toLowerCase() !== clean) arabic = t;
+      }
+
+      let synonyms = extractUniqueSynonyms(meanings, clean, 4);
+      if (synonyms.length === 0) {
+        for (const q of ["rel_syn", "ml"]) {
+          const data = await fetchJson(`https://api.datamuse.com/words?${q}=${encodeURIComponent(clean)}&max=6`);
+          synonyms = (Array.isArray(data) ? data : []).map((i) => (i?.word || "").trim().toLowerCase()).filter((w) => w && w !== clean && /^[a-z-]+$/.test(w)).slice(0, 4);
+          if (synonyms.length) break;
+        }
+      }
+
+      const found = meanings.length > 0;
+      if (!found) {
+        meanings = [{ partOfSpeech: "word", definitions: [{ definition: arabic ? `Translated term: "${arabic}".` : `No dictionary definition found for "${clean}".` }], synonyms, antonyms: [] }];
+      } else if (synonyms.length && (!meanings[0].synonyms || !meanings[0].synonyms.length)) {
+        meanings[0].synonyms = synonyms;
+      }
+
+      const result = { word: clean, phonetic, audio, arabic: arabic || "", synonyms, meanings };
+      if (found || arabic) DictCache.set(clean, result); // don't cache pure network failures
+      return result;
+    }
+
+    // =========================================================================
+    // 3. INDEXEDDB PDF VAULT
+    // =========================================================================
+    const PdfBookshelfDB = {
+      dbName: "LexiBoxPaperBookshelf_v1", storeName: "books",
+      open() {
+        return new Promise((resolve, reject) => {
+          if (!window.indexedDB) return reject(new Error("no idb"));
+          const req = indexedDB.open(this.dbName, 1);
+          req.onupgradeneeded = (e) => { const db = e.target.result; if (!db.objectStoreNames.contains(this.storeName)) db.createObjectStore(this.storeName, { keyPath: "id" }); };
+          req.onsuccess = () => resolve(req.result); req.onerror = () => reject(req.error);
+        });
+      },
+      async saveBook(id, filename, buf, pageCount) {
+        try {
+          const db = await this.open();
+          return new Promise((resolve) => {
+            const tx = db.transaction(this.storeName, "readwrite");
+            tx.objectStore(this.storeName).put({ id, filename, pageCount, sizeBytes: buf.byteLength, buffer: buf.slice(0), lastOpened: Date.now() });
+            tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false);
+          });
+        } catch (_) { return false; }
+      },
+      async getAllBooks() {
+        try {
+          const db = await this.open();
+          return new Promise((resolve) => {
+            const req = db.transaction(this.storeName, "readonly").objectStore(this.storeName).getAll();
+            req.onsuccess = () => resolve(req.result || []); req.onerror = () => resolve([]);
+          });
+        } catch (_) { return []; }
+      },
+      async deleteBook(id) {
+        try {
+          const db = await this.open();
+          return new Promise((resolve) => {
+            const tx = db.transaction(this.storeName, "readwrite");
+            tx.objectStore(this.storeName).delete(id);
+            tx.oncomplete = () => resolve(true); tx.onerror = () => resolve(false);
+          });
+        } catch (_) { return false; }
+      }
+    };
+    const persistSavedDocsMeta = () => safeSet(STORAGE_KEYS.SAVED_DOCS_META, state.savedDocs);
+
+    // =========================================================================
+    // 4. SAMPLE ESSAY
+    // =========================================================================
+    const SAMPLE_ESSAY_PARAGRAPHS = [
+      "Language is an extraordinary tapestry woven from centuries of human imagination, migration, and shared experience. Every unfamiliar word we encounter inside a book is a doorway into a subtle nuance of thought that we previously lacked the tools to express.",
+      "When readers cultivate deliberate curiosity, an ordinary paragraph transforms into an expedition. Rather than skipping past an elusive adjective, pausing to inspect its meaning anchors the concept deeply within memory.",
+      "Consider the word 'serendipity', the fortunate occurrence of finding valuable or agreeable things not sought for. Throughout scientific history, breakthroughs emerged because observant minds paid attention to unexpected clues.",
+      "Similarly, 'ephemeral' describes phenomena that last for only a fleeting moment, such as morning mist dissolving above a tranquil valley or the brief luminescence of fireflies at dusk. Mastering expressive vocabulary empowers writers to capture fleeting impressions with precision.",
+      "Resilience and eloquence grow steadily with every page you read. Tap any word on this sheet to inspect its definition, hear its pronunciation, and save it to your Word Litter Box."
+    ];
+
+    function createDemoPdfBuffer() {
+      if (window.jspdf && window.jspdf.jsPDF) {
+        const doc = new window.jspdf.jsPDF({ unit: "pt", format: "letter" });
+        doc.setFont("times", "bold"); doc.setFontSize(22);
+        doc.text("The Art of Curiosity & Lifelong Discovery", 54, 72);
+        doc.setFont("times", "italic"); doc.setFontSize(12); doc.setTextColor(107, 96, 82);
+        doc.text("An Interactive Paper Essay for LexiBox Reader", 54, 94);
+        doc.setFont("times", "normal"); doc.setFontSize(13); doc.setTextColor(36, 31, 25);
+        let y = 136;
+        SAMPLE_ESSAY_PARAGRAPHS.forEach((p) => { const lines = doc.splitTextToSize(p, 504); doc.text(lines, 54, y); y += lines.length * 20 + 16; });
+        return doc.output("arraybuffer");
+      }
+      const raw = `%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length 265 >> stream
+BT
+/F1 18 Tf 54 710 Td (The Art of Curiosity and Lifelong Discovery) Tj
+/F1 12 Tf 0 -32 Td (Language is an extraordinary tapestry of human imagination.) Tj
+0 -22 Td (Serendipity and ephemeral luminescence inspire resilience and eloquence.) Tj
+0 -22 Td (Tap any word on this page to define and save it.) Tj
+ET
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman >> endobj
+trailer << /Size 6 /Root 1 0 R >>
+%%EOF`;
+      return new TextEncoder().encode(raw).buffer;
+    }
+
+    // =========================================================================
+    // 5. PDF RENDERING (fit-to-width, lazy pages, aligned text layer)
+    // =========================================================================
+    const sanitizeDocId = (f) => f.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60) || "untitled_pdf";
+
+    function fitScale(pageWidthPts) {
+      const c = $("readerScrollContainer");
+      const pad = window.innerWidth < 640 ? 24 : 56;
+      const avail = Math.max(240, c.clientWidth - pad);
+      return (Math.min(avail, 960) / pageWidthPts) * state.zoom;
+    }
+
+    async function loadPdfFromArrayBuffer(arrayBuffer, filename) {
+      try {
+        if (!window.pdfjsLib) { showToast("PDF engine is still loading, try again in a moment.", "error"); return; }
+        closePopover();
+        setPanel("docs", false);
+        $("emptyReaderState").classList.add("hidden");
+        $("pdfPagesWrapper").classList.add("hidden");
+        $("pdfLoadingState").classList.remove("hidden");
+
+        const bufferCopy = arrayBuffer.slice(0);
+        const pdfId = sanitizeDocId(filename);
+        state.localPdfBuffers[pdfId] = bufferCopy;
+
+        const pdf = await pdfjsLib.getDocument({ data: new Uint8Array(bufferCopy.slice(0)) }).promise;
+        state.pdfDoc = pdf; state.currentPdfId = pdfId; state.currentPdfName = filename;
+        state.numPages = pdf.numPages; state.zoom = 1;
+        state.currentPage = Math.min(Math.max(1, state.progress[pdfId] || 1), pdf.numPages);
+        state.litterScope = "book"; renderLitterBox();
+
+        PdfBookshelfDB.saveBook(pdfId, filename, bufferCopy, pdf.numPages);
+        const meta = { id: pdfId, filename, pageCount: pdf.numPages, sizeBytes: bufferCopy.byteLength, lastOpened: Date.now() };
+        const idx = state.savedDocs.findIndex((d) => d.id === pdfId);
+        if (idx >= 0) state.savedDocs[idx] = meta; else state.savedDocs.unshift(meta);
+        persistSavedDocsMeta();
+
+        const badge = $("currentDocBadge"); badge.textContent = filename; badge.classList.remove("hidden");
+        const bar = $("pdfControlsBar"); bar.classList.remove("hidden"); bar.classList.add("flex");
+        $("pageCountDisplay").textContent = pdf.numPages;
+        $("pageNumDisplay").textContent = state.currentPage;
+
+        $("pdfLoadingState").classList.add("hidden");
+        $("pdfPagesWrapper").classList.remove("hidden");
+        await buildPages();
+        scrollToPage(state.currentPage, false);
+        updateProgress();
+        renderLibraryList();
+      } catch (err) {
+        console.error("PDF load error:", err);
+        $("pdfLoadingState").classList.add("hidden");
+        $("emptyReaderState").classList.remove("hidden");
+        showToast("Could not open this PDF file.", "error");
+      }
+    }
+
+    async function buildPages() {
+      const wrapper = $("pdfPagesWrapper");
+      const gen = ++state.gen;
+      if (state.observer) state.observer.disconnect();
+      wrapper.innerHTML = ""; state.pageEls = [];
+
+      const first = await state.pdfDoc.getPage(1);
+      state.fit = fitScale(first.getViewport({ scale: 1 }).width);
+      const vp = first.getViewport({ scale: state.fit });
+      state.lastWidth = $("readerScrollContainer").clientWidth;
+      $("zoomLevelDisplay") && ($("zoomLevelDisplay").textContent = Math.round(state.zoom * 100) + "%");
+
+      const frag = document.createDocumentFragment();
+      for (let n = 1; n <= state.numPages; n++) {
+        const el = document.createElement("div");
+        el.className = "pdf-page-container"; el.dataset.pageNumber = n;
+        el.style.width = Math.floor(vp.width) + "px"; el.style.height = Math.floor(vp.height) + "px";
+        el._state = "idle"; el._tok = 0; el._visible = false;
+        frag.appendChild(el); state.pageEls.push(el);
+      }
+      wrapper.appendChild(frag);
+
+      state.observer = new IntersectionObserver((entries) => {
+        entries.forEach((e) => {
+          const el = e.target; el._visible = e.isIntersecting;
+          if (e.isIntersecting) renderPage(el, gen); else releasePage(el);
+        });
+      }, { root: $("readerScrollContainer"), rootMargin: "1400px 0px" });
+      state.pageEls.forEach((el) => state.observer.observe(el));
+    }
+
+    function releasePage(el) {
+      el._tok++;
+      if (el._state === "rendered") { el.replaceChildren(); el._state = "idle"; }
+    }
+
+    async function renderPage(el, gen) {
+      if (el._state !== "idle") return;
+      el._state = "rendering";
+      const tok = ++el._tok;
+      const stale = () => el._tok !== tok || gen !== state.gen;
+      try {
+        const pageNum = Number(el.dataset.pageNumber);
+        const page = await state.pdfDoc.getPage(pageNum);
+        if (stale()) throw "stale";
+        const viewport = page.getViewport({ scale: state.fit });
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+        el.style.width = Math.floor(viewport.width) + "px";
+        el.style.height = Math.floor(viewport.height) + "px";
+
+        const canvas = document.createElement("canvas");
+        canvas.className = "pdf-canvas";
+        canvas.width = Math.floor(viewport.width * dpr); canvas.height = Math.floor(viewport.height * dpr);
+        canvas.style.width = Math.floor(viewport.width) + "px"; canvas.style.height = Math.floor(viewport.height) + "px";
+        const ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr);
+
+        const textLayer = document.createElement("div"); textLayer.className = "text-layer";
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        if (stale()) throw "stale";
+
+        const textContent = await page.getTextContent();
+        if (stale()) throw "stale";
+
+        // Build page text with offsets so each word knows its own sentence
+        let pageText = ""; const offsets = [];
+        textContent.items.forEach((it) => { offsets.push(pageText.length); pageText += it.str + " "; });
+
+        const frag = document.createDocumentFragment(); const spans = [];
+        textContent.items.forEach((item, idx) => {
+          if (!item.str || !item.str.trim()) return;
+          const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
+          const fontHeight = Math.hypot(tx[2], tx[3]);
+          const angle = Math.atan2(tx[1], tx[0]);
+          const box = document.createElement("span");
+          box.className = "text-item-span";
+          box.style.left = tx[4] + "px"; box.style.top = (tx[5] - fontHeight * 0.88) + "px";
+          box.style.fontSize = fontHeight + "px"; box.style.fontFamily = "sans-serif";
+          let cursor = 0;
+          item.str.split(/(\s+)/).forEach((token) => {
+            if (!token) return;
+            if (/^\s+$/.test(token)) { box.appendChild(document.createTextNode(token)); cursor += token.length; return; }
+            const w = document.createElement("span"); w.textContent = token;
+            const cleaned = cleanWordToken(token);
+            if (cleaned && /\p{L}/u.test(cleaned)) {
+              w.className = "tappable-word"; w.dataset.cleanWord = cleaned.toLowerCase();
+              w.dataset.pos = offsets[idx] + cursor; w.dataset.len = token.length;
+            }
+            cursor += token.length; box.appendChild(w);
+          });
+          spans.push({ el: box, target: item.width * viewport.scale, angle });
+          frag.appendChild(box);
+        });
+        textLayer.appendChild(frag);
+        el.replaceChildren(canvas, textLayer);
+
+        // Stretch each text run to match the real PDF width so tap targets line up with the glyphs
+        const widths = spans.map((s) => s.el.offsetWidth);
+        spans.forEach((s, i) => {
+          const k = widths[i] > 0 && s.target > 0 ? s.target / widths[i] : 1;
+          s.el.style.transform = `rotate(${s.angle}rad) scaleX(${k})`;
+        });
+
+        textLayer.addEventListener("click", (e) => {
+          const w = e.target.closest(".tappable-word"); if (!w) return;
+          e.stopPropagation();
+          handleWordTap(w, cleanWordToken(w.textContent), extractSentenceContext(pageText, +w.dataset.pos, +w.dataset.len));
+        });
+
+        el._state = "rendered";
+        highlightSavedWordsInDom("", el);
+      } catch (err) {
+        if (err !== "stale") console.error("Page render error:", err);
+        el.replaceChildren(); el._state = "idle";
+        if (el._visible && gen === state.gen && err === "stale") renderPage(el, state.gen);
+      }
+    }
+
+    function cleanWordToken(raw) { return (raw || "").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""); }
+
+    function extractSentenceContext(text, pos, len) {
+      let s = pos; while (s > 0 && !/[.!?]/.test(text[s - 1]) && pos - s < 170) s--;
+      let e = pos + len; while (e < text.length && !/[.!?]/.test(text[e]) && e - pos < 190) e++;
+      if (e < text.length) e++;
+      return text.slice(s, e).replace(/\s+/g, " ").trim();
+    }
+
+    function highlightSavedWordsInDom(newWord = "", root = document) {
+      const saved = new Set(state.savedWords.filter((w) => w.pdfId === state.currentPdfId).map((w) => (w.word || "").toLowerCase()));
+      const target = (newWord || "").toLowerCase().trim();
+      root.querySelectorAll(".tappable-word").forEach((el) => {
+        const clean = el.dataset.cleanWord;
+        if (saved.has(clean)) {
+          el.classList.add("saved-word-highlight");
+          if (target && clean === target) { el.classList.remove("active-word", "just-saved-pulse"); void el.offsetWidth; el.classList.add("just-saved-pulse"); }
+        } else el.classList.remove("saved-word-highlight", "just-saved-pulse");
+      });
+    }
+
+    // ---- page navigation / zoom / progress ----
+    function scrollToPage(n, smooth = true) {
+      if (!state.pdfDoc) return;
+      const clamped = Math.max(1, Math.min(n, state.numPages));
+      const el = state.pageEls[clamped - 1]; if (!el) return;
+      state.currentPage = clamped; $("pageNumDisplay").textContent = clamped;
+      $("readerScrollContainer").scrollTo({ top: el.offsetTop - 12, behavior: smooth ? "smooth" : "auto" });
+    }
+
+    function updateProgress() {
+      if (!state.numPages) return;
+      $("progressFill").style.width = (state.currentPage / state.numPages) * 100 + "%";
+    }
+
+    let progressTimer = null;
+    function onReaderScroll() {
+      const c = $("readerScrollContainer"); const els = state.pageEls; if (!els.length) return;
+      const line = c.scrollTop + c.clientHeight * 0.3;
+      let lo = 0, hi = els.length - 1;
+      while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (els[mid].offsetTop <= line) lo = mid; else hi = mid - 1; }
+      const page = lo + 1;
+      if (page !== state.currentPage) {
+        state.currentPage = page; $("pageNumDisplay").textContent = page; updateProgress();
+        clearTimeout(progressTimer);
+        progressTimer = setTimeout(() => { state.progress[state.currentPdfId] = page; safeSet(STORAGE_KEYS.PROGRESS, state.progress); }, 500);
+      }
+    }
+
+    async function rebuildKeepingPosition() {
+      if (!state.pdfDoc || state.rebuilding) return;
+      state.rebuilding = true;
+      const c = $("readerScrollContainer");
+      const ratio = c.scrollHeight ? c.scrollTop / c.scrollHeight : 0;
+      closePopover();
+      try { await buildPages(); c.scrollTop = ratio * c.scrollHeight; } finally { state.rebuilding = false; }
+    }
+
+    function changeZoom(delta) {
+      if (!state.pdfDoc) return;
+      const z = +(state.zoom + delta).toFixed(2);
+      if (z < 0.6 || z > 2.6) return;
+      state.zoom = z; rebuildKeepingPosition();
+    }
+
+    // =========================================================================
+    // 6. TAP POPOVER & DICTIONARY PANEL
+    // =========================================================================
+    const wordDocId = (w) => `${state.currentPdfId || "general_notes"}__${w.toLowerCase()}`;
+    const isSaved = (w) => state.savedWords.some((x) => x.id === wordDocId(w));
+
+    function updateSaveBtn() {
+      const sel = state.activeSelection; if (!sel) return;
+      const saved = isSaved(sel.word); const btn = $("saveToLitterBoxBtn");
+      btn.className = "flex-1 py-2.5 px-3 rounded-xl text-amber-50 font-semibold text-xs transition flex items-center justify-center gap-1.5 " + (saved ? "bg-rose-700 hover:bg-rose-800" : "bg-amber-800 hover:bg-amber-900");
+      $("saveBtnLabel").textContent = saved ? "Saved · tap to remove" : "Save to Litter Box";
+    }
+
+    async function handleWordTap(spanEl, cleanWord, contextSentence) {
+      document.querySelectorAll(".tappable-word.active-word").forEach((el) => el.classList.remove("active-word"));
+      spanEl.classList.add("active-word");
+      const popover = $("translationPopover");
+      $("popoverWord").textContent = cleanWord;
+      $("popoverPos").textContent = "...";
+      $("popoverPronunciation").textContent = "";
+      $("popoverContext").innerHTML = `"${highlightWordInContext(contextSentence, cleanWord)}"`;
+
+      state.activeSelection = { word: cleanWord, context: contextSentence, englishTranslation: "", synonyms: [], arabicTranslation: "", pronunciation: "", pos: "", audio: "", spanEl };
+      updateSaveBtn();
+
+      $("popoverLoading").classList.remove("hidden");
+      $("popoverResultContent").classList.add("hidden");
+      positionPopover(popover, spanEl);
+
+      const entry = await lookupWordFast(cleanWord);
+      if (!entry || !state.activeSelection || state.activeSelection.word !== cleanWord) return;
+
+      const pm = entry.meanings?.[0];
+      const def = pm?.definitions?.[0]?.definition || "";
+      const syns = (entry.synonyms && entry.synonyms.length ? entry.synonyms : extractUniqueSynonyms(entry.meanings, cleanWord, 4)).slice(0, 4);
+      Object.assign(state.activeSelection, { englishTranslation: def, synonyms: syns, arabicTranslation: entry.arabic, pronunciation: entry.phonetic, pos: pm?.partOfSpeech || "word", audio: entry.audio || "" });
+
+      $("popoverArabic").textContent = entry.arabic || "—";
+      $("popoverEnglish").textContent = def;
+      $("popoverPos").textContent = state.activeSelection.pos;
+      $("popoverPronunciation").textContent = entry.phonetic;
+
+      const synBox = $("popoverSynonyms"); synBox.innerHTML = "";
+      if (syns.length) {
+        syns.forEach((s) => {
+          const pill = document.createElement("button"); pill.type = "button";
+          pill.className = "text-[11px] font-medium px-2 py-1 rounded bg-paper-sheet hover:bg-amber-100 border border-paper-border";
+          pill.textContent = s;
+          pill.addEventListener("click", (e) => { e.stopPropagation(); closePopover(); openInIntegratedDictionary(s, contextSentence); });
+          synBox.appendChild(pill);
+        });
+      } else synBox.innerHTML = `<span class="text-[10px] italic text-paper-muted">none listed</span>`;
+
+      $("popoverLoading").classList.add("hidden");
+      $("popoverResultContent").classList.remove("hidden");
+      addRecentLookup(cleanWord);
+      positionPopover(popover, spanEl);
+    }
+
+    function positionPopover(pop, target) {
+      pop.classList.remove("hidden");
+      const rect = target.getBoundingClientRect();
+      if (window.innerWidth < 640) {
+        pop.classList.add("sheet"); pop.style.left = ""; pop.style.top = "";
+        const limit = window.innerHeight - pop.offsetHeight - 16;
+        if (rect.bottom > limit) $("readerScrollContainer").scrollBy({ top: rect.bottom - limit + 10, behavior: "smooth" });
+        return;
+      }
+      pop.classList.remove("sheet");
+      const w = Math.min(345, window.innerWidth - 24), h = pop.offsetHeight || 260;
+      let left = rect.left + rect.width / 2 - w / 2; left = Math.max(12, Math.min(left, window.innerWidth - w - 12));
+      let top = rect.bottom + 8; if (top + h > window.innerHeight - 12) top = Math.max(60, rect.top - h - 8);
+      pop.style.left = left + "px"; pop.style.top = top + "px";
+    }
+
+    function closePopover() {
+      $("translationPopover").classList.add("hidden");
+      document.querySelectorAll(".tappable-word.active-word").forEach((el) => el.classList.remove("active-word"));
+    }
+
+    // ---- panels ----
+    const panelEl = (which) => $(which === "docs" ? "docsSidebar" : "litterBoxSidebar");
+    const isPanelOpen = (which) => panelEl(which).dataset.open === "1";
+    function updateBackdrop() {
+      const any = isPanelOpen("docs") || isPanelOpen("right");
+      $("backdrop").classList.toggle("hidden", !(any && !isDesktop()));
+    }
+    function setPanel(which, open) {
+      panelEl(which).dataset.open = open ? "1" : "0";
+      if (open && !isDesktop()) panelEl(which === "docs" ? "right" : "docs").dataset.open = "0";
+      updateBackdrop();
+    }
+
+    function switchRightWorkspaceTab(tab, open = true) {
+      const on = "py-1.5 px-2 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-paper-sheet text-paper-ink shadow-sm";
+      const off = "py-1.5 px-2 rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 text-paper-muted hover:text-paper-ink";
+      $("tabDictionaryBtn").className = tab === "dictionary" ? on : off;
+      $("tabLitterBoxBtn").className = tab === "dictionary" ? off : on;
+      $("dictionaryPanel").classList.toggle("hidden", tab !== "dictionary");
+      const lp = $("litterBoxPanel"); lp.classList.toggle("hidden", tab === "dictionary"); lp.classList.toggle("flex", tab !== "dictionary");
+      if (open) setPanel("right", true);
+    }
+
+    function dictPlaceholder() {
+      $("dictionaryResultArea").innerHTML = `
+        <div class="text-center py-8 px-4">
+          <div class="w-11 h-11 rounded-2xl bg-amber-100/80 border border-amber-200 text-amber-800 flex items-center justify-center mx-auto mb-2.5"><i data-lucide="book-a" class="w-5 h-5"></i></div>
+          <p class="font-serif text-sm font-bold">Paper Dictionary</p>
+          <p class="text-xs text-paper-muted mt-1 leading-relaxed">Type a word above or tap any word in your PDF for definitions, phonetics, synonyms and Arabic translation.</p>
+        </div>`;
+    }
+
+    async function openInIntegratedDictionary(rawQuery, contextSentence = "") {
+      const clean = cleanWordToken(rawQuery || "").trim(); if (!clean) return;
+      switchRightWorkspaceTab("dictionary", true);
+      const input = $("dictSearchInput");
+      if (input.value !== clean) input.value = clean;
+      $("clearDictInputBtn").classList.remove("hidden");
+
+      const area = $("dictionaryResultArea");
+      if (!DictCache.get(clean.toLowerCase()) && !BUILTIN_GLOSSARY[clean.toLowerCase()]) {
+        area.innerHTML = `<div class="bg-paper-card rounded-2xl border border-paper-border p-4 space-y-2.5 animate-pulse"><div class="h-5 bg-paper-tint rounded w-1/3"></div><div class="h-9 bg-paper-tint/70 rounded-xl"></div><div class="h-16 bg-paper-tint/50 rounded-xl"></div></div>`;
+      }
+      const entry = await lookupWordFast(clean);
+      if (!entry || input.value.trim().toLowerCase() !== clean.toLowerCase() && input.value.trim() !== "") { if (!entry) return; }
+      addRecentLookup(entry.word);
+
+      const pm = entry.meanings?.[0];
+      const syns = (entry.synonyms && entry.synonyms.length ? entry.synonyms : extractUniqueSynonyms(entry.meanings, entry.word, 4)).slice(0, 4);
+      state.activeDictEntry = { word: entry.word, pronunciation: entry.phonetic, pos: pm?.partOfSpeech || "word", englishTranslation: pm?.definitions?.[0]?.definition || "", synonyms: syns, arabicTranslation: entry.arabic, context: contextSentence || pm?.definitions?.[0]?.example || "" };
+
+      const meaningsHtml = (entry.meanings || []).map((m) => {
+        const defs = (m.definitions || []).slice(0, 3).map((d, i) => `
+          <li class="text-xs leading-relaxed flex gap-1.5"><span class="font-mono font-bold text-amber-800 shrink-0">${i + 1}.</span><span>${escapeHtml(d.definition)}${d.example ? `<div class="font-serif text-[11.5px] text-paper-muted italic mt-0.5">"${escapeHtml(d.example)}"</div>` : ""}</span></li>`).join("");
+        const sy = Array.from(new Set([...(m.synonyms || []), ...(m.definitions || []).flatMap((d) => d.synonyms || [])])).slice(0, 6);
+        const an = Array.from(new Set([...(m.antonyms || []), ...(m.definitions || []).flatMap((d) => d.antonyms || [])])).slice(0, 4);
+        const chip = (s, cls) => `<button type="button" data-dict-lookup="${escapeHtml(s)}" class="dict-crossref-btn text-[11px] font-medium px-2 py-1 rounded border ${cls}">${escapeHtml(s)}</button>`;
+        return `
+          <div class="pt-2.5 border-t border-paper-border/80 first:border-t-0 first:pt-0">
+            <div class="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-paper-tint text-paper-muted mb-1.5">${escapeHtml(m.partOfSpeech || "term")}</div>
+            <ol class="space-y-1.5">${defs}</ol>
+            ${sy.length ? `<div class="mt-2 flex items-center flex-wrap gap-1"><span class="text-[10px] font-bold text-paper-muted uppercase mr-0.5">Synonyms</span>${sy.map((s) => chip(s, "bg-paper-bg hover:bg-amber-100 border-paper-border")).join("")}</div>` : ""}
+            ${an.length ? `<div class="mt-1.5 flex items-center flex-wrap gap-1"><span class="text-[10px] font-bold text-paper-muted uppercase mr-0.5">Antonyms</span>${an.map((s) => chip(s, "bg-rose-50/80 hover:bg-rose-100 border-rose-200/80 text-rose-900")).join("")}</div>` : ""}
+          </div>`;
+      }).join("");
+
+      const saved = isSavedGeneral(entry.word);
+      area.innerHTML = `
+        <div class="bg-paper-card rounded-2xl border border-paper-border p-3.5 space-y-3 animate-pop-in">
+          <div class="flex items-start justify-between gap-2">
+            <div class="flex items-center gap-2 flex-wrap min-w-0">
+              <h3 class="font-serif text-xl font-bold tracking-tight">${escapeHtml(entry.word)}</h3>
+              ${entry.phonetic ? `<span class="text-xs font-mono text-paper-muted">${escapeHtml(entry.phonetic)}</span>` : ""}
+              <button id="dictPlayAudioBtn" type="button" class="p-1.5 rounded-lg bg-paper-bg hover:bg-amber-100 border border-paper-border text-paper-muted hover:text-amber-900" aria-label="Pronounce"><i data-lucide="volume-2" class="w-3.5 h-3.5"></i></button>
+            </div>
+            <button id="dictSaveToLitterBtn" type="button" class="px-2.5 py-2 rounded-xl ${saved ? "bg-rose-700" : "bg-amber-800 hover:bg-amber-900"} text-amber-50 text-[11px] font-semibold flex items-center gap-1 shrink-0"><i data-lucide="${saved ? "check" : "bookmark-plus"}" class="w-3.5 h-3.5"></i><span>${saved ? "Saved" : "Litter Box"}</span></button>
+          </div>
+          <div class="px-3 py-2 rounded-xl bg-amber-50/90 border border-amber-200/80 flex items-center justify-between gap-2">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-amber-900">Arabic</span>
+            <span class="font-arabic font-bold text-base" dir="rtl">${escapeHtml(entry.arabic || "—")}</span>
+          </div>
+          ${contextSentence ? `<div class="text-[11px] text-paper-muted italic bg-paper-bg px-2.5 py-1.5 rounded-lg border border-paper-border/80"><span class="not-italic font-semibold uppercase text-[9.5px] block mb-0.5">Context</span>"${highlightWordInContext(contextSentence, entry.word)}"</div>` : ""}
+          <div class="space-y-3">${meaningsHtml}</div>
+        </div>`;
+      refreshIcons();
+
+      $("dictPlayAudioBtn").addEventListener("click", () => { if (entry.audio) new Audio(entry.audio).play().catch(() => speakText(entry.word)); else speakText(entry.word); });
+      $("dictSaveToLitterBtn").addEventListener("click", () => {
+        if (!state.activeDictEntry) return;
+        state.activeSelection = { ...state.activeDictEntry, spanEl: null };
+        saveActiveWordToLitterBox(); openInIntegratedDictionary(entry.word, contextSentence);
+      });
+      area.querySelectorAll(".dict-crossref-btn").forEach((b) => b.addEventListener("click", () => { $("dictSearchInput").value = b.dataset.dictLookup; openInIntegratedDictionary(b.dataset.dictLookup); }));
+    }
+    const isSavedGeneral = (w) => state.savedWords.some((x) => x.id === wordDocId(w));
+
+    function addRecentLookup(word) {
+      const clean = word.toLowerCase();
+      state.recentLookups = [clean, ...state.recentLookups.filter((w) => w !== clean)].slice(0, 8);
+      safeSet(STORAGE_KEYS.RECENT_LOOKUPS, state.recentLookups); renderRecentLookups();
+    }
+    function renderRecentLookups() {
+      const bar = $("recentLookupsBar"), chips = $("recentLookupsChips");
+      if (!state.recentLookups.length) { bar.classList.add("hidden"); bar.classList.remove("flex"); return; }
+      bar.classList.remove("hidden"); bar.classList.add("flex");
+      chips.innerHTML = state.recentLookups.map((w) => `<button type="button" data-recent-word="${escapeHtml(w)}" class="recent-word-chip text-[11px] font-medium px-2 py-1 rounded-md bg-paper-bg hover:bg-amber-100 border border-paper-border shrink-0">${escapeHtml(w)}</button>`).join("");
+      chips.querySelectorAll(".recent-word-chip").forEach((b) => b.addEventListener("click", () => openInIntegratedDictionary(b.dataset.recentWord)));
+    }
+
+    // =========================================================================
+    // 7. WORD LITTER BOX (compact, grouped by book, tap row to expand)
+    // =========================================================================
+    function saveActiveWordToLitterBox() {
+      const sel = state.activeSelection; if (!sel || !sel.word) return;
+      const pdfId = state.currentPdfId || "general_notes";
+      const pdfName = state.currentPdfName || "Dictionary Notes";
+      const id = wordDocId(sel.word);
+      let syns = Array.isArray(sel.synonyms) ? sel.synonyms.filter(Boolean) : [];
+      if (!syns.length) { const c = DictCache.get(sel.word.toLowerCase()); if (c?.synonyms?.length) syns = c.synonyms.slice(0, 4); }
+
+      const entry = { id, pdfId, pdfName, word: sel.word, englishTranslation: sel.englishTranslation || sel.word, synonyms: syns, arabicTranslation: sel.arabicTranslation || "", pronunciation: sel.pronunciation || "", partOfSpeech: sel.pos || "", context: sel.context || "", createdAt: Date.now() };
+      const idx = state.savedWords.findIndex((w) => w.id === id);
+      if (idx >= 0) state.savedWords[idx] = entry; else state.savedWords.unshift(entry);
+
+      state.collapsedGroups[pdfId] = false; state.lastSavedWordId = id;
+      safeSet(STORAGE_KEYS.SAVED_WORDS, state.savedWords);
+      renderLitterBox(); renderLibraryList(); highlightSavedWordsInDom(sel.word); updateSaveBtn();
+      showToast(`Saved "${sel.word}"`);
+    }
+
+    function deleteWordFromLitterBox(id) {
+      state.savedWords = state.savedWords.filter((w) => w.id !== id);
+      safeSet(STORAGE_KEYS.SAVED_WORDS, state.savedWords);
+      renderLitterBox(); renderLibraryList(); highlightSavedWordsInDom(); updateSaveBtn();
+      showToast("Removed from Litter Box");
+    }
+
+    function renderLitterBox() {
+      const container = $("litterBoxGroupsContainer");
+      const q = ($("litterSearchInput").value || "").toLowerCase().trim();
+      const scopedBook = !!state.currentPdfId && state.litterScope === "book";
+      const pool = scopedBook ? state.savedWords.filter((w) => w.pdfId === state.currentPdfId) : state.savedWords;
+      $("totalSavedBadge").textContent = pool.length;
+      $("tabLitterCount").textContent = pool.length;
+      container.classList.toggle("book-only", scopedBook);
+      const bar = $("litterScopeBar");
+      bar.classList.toggle("hidden", !state.currentPdfId); bar.classList.toggle("flex", !!state.currentPdfId);
+      if (state.currentPdfId) {
+        $("litterScopeName").textContent = scopedBook ? `This book: ${state.currentPdfName}` : "Showing all books";
+        $("litterScopeToggle").textContent = scopedBook ? "Show all books" : "This book only";
+      }
+
+      const words = q ? pool.filter((w) => [w.word, w.englishTranslation, (w.synonyms || []).join(" "), w.arabicTranslation, w.context, w.pdfName].join(" ").toLowerCase().includes(q)) : state.savedWords;
+
+      if (!words.length) {
+        container.innerHTML = `<div class="text-center py-10 px-4"><div class="w-10 h-10 rounded-2xl bg-amber-100/80 border border-amber-200 text-amber-800 flex items-center justify-center mx-auto mb-2"><i data-lucide="inbox" class="w-5 h-5"></i></div><p class="font-serif text-sm font-bold">${q ? "No matching words" : scopedBook ? "No words saved from this book yet" : "Your Word Litter Box is empty"}</p><p class="text-xs text-paper-muted mt-1">${q ? "Try another filter." : scopedBook ? "Tap words on the page to collect them here." : "Tap a word in a PDF, or save one from the Dictionary."}</p></div>`;
+        refreshIcons(); return;
+      }
+
+      const groups = new Map();
+      words.forEach((w) => { const k = w.pdfId || "general"; if (!groups.has(k)) groups.set(k, { id: k, name: w.pdfName || "Dictionary Notes", words: [] }); groups.get(k).words.push(w); });
+
+      let html = "";
+      groups.forEach((g) => {
+        const collapsed = !scopedBook && !!state.collapsedGroups[g.id];
+        html += `<div class="lb-group ${g.id === state.currentPdfId ? "current" : ""}">
+          <button type="button" class="lb-ghead" data-group="${escapeHtml(g.id)}">
+            <span class="flex items-center gap-1.5 min-w-0"><i data-lucide="book-marked"></i><span class="t">${escapeHtml(g.name)}</span></span>
+            <span class="flex items-center gap-1.5"><span class="n">${g.words.length}</span><i data-lucide="${collapsed ? "chevron-right" : "chevron-down"}"></i></span>
+          </button>`;
+        if (!collapsed) {
+          g.words.forEach((it) => {
+            const open = !!state.expandedWords[it.id];
+            const syns = (it.synonyms || []).filter(Boolean);
+            const flash = it.id === state.lastSavedWordId;
+            html += `<div class="lb-row ${open ? "open" : ""} ${flash ? "just-saved" : ""}" data-id="${escapeHtml(it.id)}">
+              <div class="lb-main">
+                <div class="lb-word"><span class="lb-w">${escapeHtml(it.word)}</span>${it.partOfSpeech ? `<span class="lb-pos">${escapeHtml(it.partOfSpeech)}</span>` : ""}</div>
+                ${it.arabicTranslation ? `<span class="lb-ar" dir="rtl">${escapeHtml(it.arabicTranslation)}</span>` : ""}
+                <div class="lb-acts">
+                  <button type="button" class="lb-btn" data-act="dict" title="Open in Dictionary" aria-label="Open in Dictionary"><i data-lucide="book-a"></i></button>
+                  <button type="button" class="lb-btn" data-act="speak" title="Listen" aria-label="Listen"><i data-lucide="volume-2"></i></button>
+                  <button type="button" class="lb-btn del" data-act="del" title="Remove" aria-label="Remove"><i data-lucide="trash-2"></i></button>
+                </div>
+              </div>
+              <div class="lb-def">${escapeHtml(it.englishTranslation || "—")}</div>
+              ${open ? `<div class="lb-detail">
+                ${syns.length ? `<div class="lb-chips"><span class="k">SYN</span>${syns.map((s) => `<button type="button" class="lb-chip" data-syn="${escapeHtml(s)}">${escapeHtml(s)}</button>`).join("")}</div>` : ""}
+                ${it.context ? `<div class="lb-ctx">"${highlightWordInContext(it.context, it.word)}"</div>` : ""}
+                ${extrasHtml(state.extras[it.word.toLowerCase()])}
+              </div>` : ""}
+            </div>`;
+          });
+        }
+        html += `</div>`;
+      });
+      state.lastSavedWordId = null;
+      container.innerHTML = html;
+      refreshIcons();
+      words.forEach((w) => { if (state.expandedWords[w.id] && !state.extras[w.word.toLowerCase()]) loadExtras(w); });
+    }
+
+    const COLLOC_STOP = new Set(["the","a","an","of","to","in","and","is","it","that","for","on","with","as","by","at","or","be","this","was","are","from","not","but","his","her","its"]);
+    async function fetchCollocations(w) {
+      const base = "https://api.datamuse.com/words?max=10&";
+      const [jja, bgb, bga] = await Promise.all(["rel_jja", "rel_bgb", "rel_bga"].map((r) => fetchJson(`${base}${r}=${encodeURIComponent(w)}`)));
+      const ok = (a) => (Array.isArray(a) ? a : []).map((i) => (i.word || "").toLowerCase()).filter((x) => /^[a-z-]+$/.test(x) && x !== w && !COLLOC_STOP.has(x));
+      const before = [...new Set([...ok(jja), ...ok(bgb)])].slice(0, 5).map((x) => `${x} ${w}`);
+      const after = ok(bga).slice(0, 4).map((x) => `${w} ${x}`);
+      return [...before, ...after];
+    }
+    function buildUsages(entry, skipDef) {
+      const out = [];
+      (entry?.meanings || []).forEach((m) => (m.definitions || []).forEach((d) => {
+        if (!d.definition || d.definition === skipDef || /^(No dictionary definition|Translated term)/.test(d.definition)) return;
+        out.push({ pos: m.partOfSpeech || "", def: d.definition, example: d.example || "" });
+      }));
+      return out.sort((a, b) => (b.example ? 1 : 0) - (a.example ? 1 : 0)).slice(0, 4);
+    }
+    async function loadExtras(item) {
+      const key = item.word.toLowerCase();
+      if (state.extras[key] || state.extrasPending[key]) return;
+      state.extrasPending[key] = true;
+      try {
+        const [entry, colloc] = await Promise.all([lookupWordFast(item.word), fetchCollocations(key)]);
+        const ex = { colloc, usages: buildUsages(entry, item.englishTranslation) };
+        state.extras[key] = ex;
+        if (colloc.length || ex.usages.length) {
+          const keys = Object.keys(state.extras);
+          if (keys.length > 250) delete state.extras[keys[0]];
+          safeSet("lexibox_extras_v1", state.extras);
+        }
+      } catch (_) { state.extras[key] = { colloc: [], usages: [] }; }
+      delete state.extrasPending[key];
+      renderLitterBox();
+    }
+    function extrasHtml(ex) {
+      if (!ex) return `<div class="lb-ctx">Loading collocations &amp; usage…</div>`;
+      let h = "";
+      if (ex.colloc?.length) h += `<div class="lb-chips"><span class="lb-sec">COLLOCATIONS</span>${ex.colloc.map((c) => `<span class="lb-colloc">${escapeHtml(c)}</span>`).join("")}</div>`;
+      if (ex.usages?.length) h += `<div class="flex flex-col gap-1"><span class="lb-sec" style="align-self:flex-start">USAGE</span>${ex.usages.map((u) => `<div class="lb-use">${u.pos ? `<b>${escapeHtml(u.pos)}</b>` : ""}${escapeHtml(u.def)}${u.example ? ` <i>"${escapeHtml(u.example)}"</i>` : ""}</div>`).join("")}</div>`;
+      return h || `<div class="lb-ctx">No extra collocations or usages found.</div>`;
+    }
+
+    function onLitterClick(e) {
+      const gh = e.target.closest("[data-group]");
+      if (gh) { const id = gh.dataset.group; state.collapsedGroups[id] = !state.collapsedGroups[id]; renderLitterBox(); return; }
+      const row = e.target.closest(".lb-row"); if (!row) return;
+      const item = state.savedWords.find((w) => w.id === row.dataset.id); if (!item) return;
+      const act = e.target.closest("[data-act]");
+      if (act) {
+        const a = act.dataset.act;
+        if (a === "speak") speakText(item.word);
+        else if (a === "dict") openInIntegratedDictionary(item.word, item.context || "");
+        else if (a === "del") deleteWordFromLitterBox(item.id);
+        return;
+      }
+      const chip = e.target.closest(".lb-chip");
+      if (chip) { openInIntegratedDictionary(chip.dataset.syn, item.context || ""); return; }
+      state.expandedWords[item.id] = !state.expandedWords[item.id];
+      renderLitterBox();
+    }
+
+    function renderLibraryList() {
+      const list = $("pdfLibraryList");
+      if (!state.savedDocs.length) { list.innerHTML = `<div class="text-center py-8 px-4 text-xs text-paper-muted">No PDFs on your shelf yet. Open a PDF or read the Sample Essay.</div>`; return; }
+      list.innerHTML = "";
+      state.savedDocs.forEach((d) => {
+        const active = d.id === state.currentPdfId;
+        const count = state.savedWords.filter((w) => w.pdfId === d.id).length;
+        const card = document.createElement("div");
+        card.className = "w-full p-2.5 rounded-xl transition flex items-center justify-between gap-2 border cursor-pointer " + (active ? "bg-amber-100/70 border-amber-300" : "bg-paper-card hover:bg-paper-bg border-paper-border");
+        card.innerHTML = `
+          <div class="flex items-center gap-2.5 min-w-0 flex-1">
+            <div class="w-8 h-8 rounded-lg ${active ? "bg-amber-800 text-amber-50" : "bg-paper-tint text-paper-muted"} flex items-center justify-center shrink-0"><i data-lucide="file-text" class="w-4 h-4"></i></div>
+            <div class="min-w-0 flex-1"><div class="font-serif text-xs font-bold truncate">${escapeHtml(d.filename)}</div>
+            <div class="text-[10px] text-paper-muted mt-0.5">${d.pageCount || "?"}p · <span class="text-amber-900 font-semibold">${count} saved</span></div></div>
+          </div>
+          <button type="button" class="delete-pdf-btn p-2 rounded-lg text-paper-muted hover:text-rose-700 hover:bg-rose-50 shrink-0" aria-label="Remove"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>`;
+        card.addEventListener("click", async (e) => {
+          if (e.target.closest(".delete-pdf-btn")) return;
+          if (state.localPdfBuffers[d.id]) await loadPdfFromArrayBuffer(state.localPdfBuffers[d.id], d.filename);
+          else if (d.id === "sample_curiosity_essay_pdf") await loadPdfFromArrayBuffer(createDemoPdfBuffer(), "Sample_Curiosity_Essay.pdf");
+          else showToast(`Re-open "${d.filename}" from your device to view pages`);
+        });
+        card.querySelector(".delete-pdf-btn").addEventListener("click", async (e) => {
+          e.stopPropagation();
+          delete state.localPdfBuffers[d.id];
+          state.savedDocs = state.savedDocs.filter((x) => x.id !== d.id);
+          persistSavedDocsMeta(); await PdfBookshelfDB.deleteBook(d.id);
+          if (state.currentPdfId === d.id) {
+            state.pdfDoc = null; state.currentPdfId = null; state.currentPdfName = null; state.pageEls = [];
+            if (state.observer) state.observer.disconnect();
+            $("pdfPagesWrapper").innerHTML = ""; $("pdfPagesWrapper").classList.add("hidden");
+            $("pdfControlsBar").classList.add("hidden"); $("pdfControlsBar").classList.remove("flex");
+            $("emptyReaderState").classList.remove("hidden");
+            $("currentDocBadge").textContent = "No book open"; $("progressFill").style.width = "0"; renderLitterBox();
+          }
+          renderLibraryList(); showToast(`Removed "${d.filename}"`);
+        });
+        list.appendChild(card);
+      });
+      refreshIcons();
+    }
+
+    // =========================================================================
+    // 8. FLASHCARDS & CSV
+    // =========================================================================
+    function openFlashcardModal() {
+      if (!state.savedWords.length) { showToast("Save a few words first!"); return; }
+      const sel = $("flashcardPdfFilter"); const pdfs = new Map();
+      state.savedWords.forEach((w) => pdfs.set(w.pdfId, w.pdfName));
+      sel.innerHTML = `<option value="ALL">All Books (${state.savedWords.length})</option>`;
+      pdfs.forEach((name, id) => { const o = document.createElement("option"); o.value = id; o.textContent = `${name} (${state.savedWords.filter((w) => w.pdfId === id).length})`; sel.appendChild(o); });
+      if (state.currentPdfId && pdfs.has(state.currentPdfId)) sel.value = state.currentPdfId;
+      loadFlashcardsForFilter(sel.value);
+      $("flashcardModal").classList.remove("hidden");
+    }
+    function loadFlashcardsForFilter(pdfId) {
+      state.flashcards = pdfId === "ALL" ? [...state.savedWords] : state.savedWords.filter((w) => w.pdfId === pdfId);
+      state.flashcardIndex = 0; state.flashcardFlipped = false; updateFlashcardDisplay();
+    }
+    function updateFlashcardDisplay() {
+      if (!state.flashcards.length) return;
+      const c = state.flashcards[state.flashcardIndex];
+      $("flashcardInner").classList.toggle("rotate-y-180", state.flashcardFlipped);
+      $("fcSourceBadge").textContent = c.pdfName || "Book";
+      $("fcFrontWord").textContent = c.word; $("fcFrontPhonetic").textContent = c.pronunciation || "";
+      $("fcFrontContext").textContent = c.context ? `"${c.context}"` : "";
+      $("fcBackArabic").textContent = c.arabicTranslation || "—"; $("fcBackEnglish").textContent = c.englishTranslation || "";
+      const box = $("fcBackSynonyms"); box.innerHTML = "";
+      (c.synonyms || []).forEach((s) => { const chip = document.createElement("span"); chip.className = "text-[10px] font-semibold px-2 py-0.5 rounded-full bg-stone-800 border border-stone-600 text-amber-200"; chip.textContent = s; box.appendChild(chip); });
+      $("fcBackContext").textContent = c.context ? `"${c.context}"` : "";
+      $("fcCounter").textContent = `${state.flashcardIndex + 1} / ${state.flashcards.length}`;
+    }
+    function stepCard(dir) {
+      if (!state.flashcards.length) return;
+      state.flashcardIndex = (state.flashcardIndex + dir + state.flashcards.length) % state.flashcards.length;
+      state.flashcardFlipped = false; updateFlashcardDisplay();
+    }
+    function exportLitterBoxToCsv() {
+      if (!state.savedWords.length) { showToast("No saved words to export yet."); return; }
+      const q = (s) => `"${String(s || "").replace(/"/g, '""')}"`;
+      const rows = state.savedWords.map((w) => [w.pdfName, w.word, w.englishTranslation, (w.synonyms || []).join(", "), w.arabicTranslation, w.context].map(q).join(","));
+      const csv = "\uFEFF" + ["Book / PDF,Word,English Definition,Synonyms,Arabic Translation,Context", ...rows].join("\n");
+      if (window.AndroidBridge) { window.AndroidBridge.saveFile("LexiBox_Vocabulary_" + new Date().toISOString().slice(0, 10) + ".csv", csv); return; }
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+      const a = document.createElement("a"); a.href = url; a.download = `LexiBox_Vocabulary_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      showToast("Exported vocabulary to CSV");
+    }
+
+    // =========================================================================
+    // 9. HELPERS & WIRING
+    // =========================================================================
+    function speakText(text) {
+      if (!("speechSynthesis" in window)) return;
+      speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = "en-US"; u.rate = 0.95; speechSynthesis.speak(u);
+    }
+    function showToast(msg, type = "info") {
+      const c = $("toastContainer"); const t = document.createElement("div");
+      t.className = "px-4 py-2 rounded-full text-xs font-semibold shadow-lg animate-pop-in " + (type === "error" ? "bg-rose-800 text-amber-50" : "bg-stone-900 text-amber-50 border border-stone-700");
+      t.textContent = msg; c.appendChild(t); setTimeout(() => t.remove(), 2200);
+    }
+    function escapeHtml(s) { return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+    function highlightWordInContext(context, word) {
+      const safe = escapeHtml(context || "");
+      const target = (word || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      if (!target) return safe;
+      try { return safe.replace(new RegExp(`(?<![\\p{L}])(${target})(?![\\p{L}])`, "giu"), '<mark class="ctx-mark">$1</mark>'); }
+      catch (_) { return safe; }
+    }
+
+    function setupEventListeners() {
+      const demo = () => loadPdfFromArrayBuffer(createDemoPdfBuffer(), "Sample_Curiosity_Essay.pdf");
+      $("loadDemoPdfHeroBtn").addEventListener("click", demo);
+      $("loadDemoPdfSidebarBtn").addEventListener("click", demo);
+
+      const upload = async (e) => { const f = e.target.files?.[0]; if (!f) return; await loadPdfFromArrayBuffer(await f.arrayBuffer(), f.name); e.target.value = ""; };
+      ["pdfFileInput", "heroPdfInput", "sidebarPdfInput"].forEach((id) => $(id).addEventListener("change", upload));
+
+      $("tabDictionaryBtn").addEventListener("click", () => switchRightWorkspaceTab("dictionary"));
+      $("tabLitterBoxBtn").addEventListener("click", () => switchRightWorkspaceTab("litterbox"));
+
+      let dictTimer = null; const dictInput = $("dictSearchInput"), clearBtn = $("clearDictInputBtn");
+      dictInput.addEventListener("input", () => {
+        const v = dictInput.value.trim(); clearBtn.classList.toggle("hidden", !v); clearTimeout(dictTimer);
+        if (v.length >= 2) dictTimer = setTimeout(() => openInIntegratedDictionary(v), 280);
+      });
+      clearBtn.addEventListener("click", () => { dictInput.value = ""; clearBtn.classList.add("hidden"); dictPlaceholder(); refreshIcons(); dictInput.focus(); });
+      $("dictSearchForm").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(dictTimer); openInIntegratedDictionary(dictInput.value); dictInput.blur(); });
+
+      $("closePopoverBtn").addEventListener("click", closePopover);
+      $("speakWordBtn").addEventListener("click", () => {
+        const s = state.activeSelection; if (!s?.word) return;
+        if (s.audio) new Audio(s.audio).play().catch(() => speakText(s.word)); else speakText(s.word);
+      });
+      $("saveToLitterBoxBtn").addEventListener("click", () => {
+        const s = state.activeSelection; if (!s) return;
+        if (isSaved(s.word)) deleteWordFromLitterBox(wordDocId(s.word)); else saveActiveWordToLitterBox();
+      });
+      $("openInDictPopoverBtn").addEventListener("click", () => {
+        const s = state.activeSelection; if (!s?.word) return;
+        closePopover(); openInIntegratedDictionary(s.word, s.context);
+      });
+      document.addEventListener("click", (e) => {
+        const pop = $("translationPopover");
+        if (!pop.classList.contains("hidden") && !pop.contains(e.target) && !e.target.classList.contains("tappable-word")) closePopover();
+      });
+
+      $("prevPageBtn").addEventListener("click", () => scrollToPage(state.currentPage - 1));
+      $("nextPageBtn").addEventListener("click", () => scrollToPage(state.currentPage + 1));
+      $("zoomInBtn").addEventListener("click", () => changeZoom(0.15));
+      $("zoomOutBtn").addEventListener("click", () => changeZoom(-0.15));
+
+      let ticking = false;
+      $("readerScrollContainer").addEventListener("scroll", () => { if (ticking) return; ticking = true; requestAnimationFrame(() => { onReaderScroll(); ticking = false; }); }, { passive: true });
+
+      let resizeTimer = null;
+      window.addEventListener("resize", () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(() => {
+          updateBackdrop();
+          const w = $("readerScrollContainer").clientWidth;
+          if (state.pdfDoc && Math.abs(w - state.lastWidth) > 40) rebuildKeepingPosition();
+        }, 250);
+      });
+
+      $("toggleDocsBtn").addEventListener("click", () => setPanel("docs", !isPanelOpen("docs")));
+      $("closeDocsSidebarBtn").addEventListener("click", () => setPanel("docs", false));
+      $("toggleLitterBoxBtn").addEventListener("click", () => setPanel("right", !isPanelOpen("right")));
+      $("closeLitterBoxBtn").addEventListener("click", () => setPanel("right", false));
+      $("backdrop").addEventListener("click", () => { setPanel("docs", false); setPanel("right", false); });
+
+      $("litterSearchInput").addEventListener("input", renderLitterBox);
+      $("litterScopeToggle").addEventListener("click", () => { state.litterScope = state.litterScope === "book" ? "all" : "book"; renderLitterBox(); });
+      $("litterBoxGroupsContainer").addEventListener("click", onLitterClick);
+      $("exportCsvBtn").addEventListener("click", exportLitterBoxToCsv);
+      $("openFlashcardsBtn").addEventListener("click", openFlashcardModal);
+      $("closeFlashcardModalBtn").addEventListener("click", () => $("flashcardModal").classList.add("hidden"));
+      $("flashcardPdfFilter").addEventListener("change", (e) => loadFlashcardsForFilter(e.target.value));
+      $("flashcardStage").addEventListener("click", () => { state.flashcardFlipped = !state.flashcardFlipped; updateFlashcardDisplay(); });
+      $("fcPrevBtn").addEventListener("click", () => stepCard(-1));
+      $("fcNextBtn").addEventListener("click", () => stepCard(1));
+      $("fcShuffleBtn").addEventListener("click", () => {
+        for (let i = state.flashcards.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [state.flashcards[i], state.flashcards[j]] = [state.flashcards[j], state.flashcards[i]]; }
+        state.flashcardIndex = 0; state.flashcardFlipped = false; updateFlashcardDisplay();
+      });
+
+      // swipe on flashcards
+      let sx = null;
+      const stage = $("flashcardStage");
+      stage.addEventListener("touchstart", (e) => { sx = e.touches[0].clientX; }, { passive: true });
+      stage.addEventListener("touchend", (e) => { if (sx === null) return; const dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 50) stepCard(dx < 0 ? 1 : -1); });
+
+      document.addEventListener("keydown", (e) => {
+        const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "");
+        if (e.key === "Escape") {
+          if (!$("flashcardModal").classList.contains("hidden")) $("flashcardModal").classList.add("hidden");
+          else if (!$("translationPopover").classList.contains("hidden")) closePopover();
+          else if (!isDesktop()) { setPanel("docs", false); setPanel("right", false); }
+          return;
+        }
+        if (typing) return;
+        if (!$("flashcardModal").classList.contains("hidden")) {
+          if (e.key === "ArrowRight") stepCard(1); else if (e.key === "ArrowLeft") stepCard(-1); else if (e.key === " ") { e.preventDefault(); state.flashcardFlipped = !state.flashcardFlipped; updateFlashcardDisplay(); }
+          return;
+        }
+        if (e.key === "ArrowRight" || e.key === "PageDown") scrollToPage(state.currentPage + 1);
+        else if (e.key === "ArrowLeft" || e.key === "PageUp") scrollToPage(state.currentPage - 1);
+      });
+    }
+
+    window.__lexiBack = function () {
+      if (!$("flashcardModal").classList.contains("hidden")) { $("flashcardModal").classList.add("hidden"); return true; }
+      if (!$("translationPopover").classList.contains("hidden")) { closePopover(); return true; }
+      if (!isDesktop() && (isPanelOpen("docs") || isPanelOpen("right"))) { setPanel("docs", false); setPanel("right", false); return true; }
+      return false;
+    };
+
+    window.addEventListener("DOMContentLoaded", async () => {
+      DictCache.load();
+      state.savedWords = safeGet(STORAGE_KEYS.SAVED_WORDS, []);
+      state.recentLookups = safeGet(STORAGE_KEYS.RECENT_LOOKUPS, []);
+      state.savedDocs = safeGet(STORAGE_KEYS.SAVED_DOCS_META, []);
+      state.progress = safeGet(STORAGE_KEYS.PROGRESS, {});
+      state.extras = safeGet("lexibox_extras_v1", {});
+
+      const stored = await PdfBookshelfDB.getAllBooks();
+      if (stored.length) {
+        const merged = new Map(); state.savedDocs.forEach((d) => merged.set(d.id, d));
+        stored.forEach((b) => {
+          state.localPdfBuffers[b.id] = b.buffer;
+          merged.set(b.id, { id: b.id, filename: b.filename, pageCount: b.pageCount, sizeBytes: b.sizeBytes, lastOpened: b.lastOpened });
+        });
+        state.savedDocs = Array.from(merged.values()).sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0));
+      }
+
+      setupEventListeners();
+      switchRightWorkspaceTab("dictionary", false);
+      setPanel("right", window.innerWidth >= 1024);
+      setPanel("docs", window.innerWidth >= 1280);
+      dictPlaceholder();
+      renderRecentLookups(); renderLibraryList(); renderLitterBox();
+      refreshIcons();
+    });
+  </script>
+<script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+    }
+  </script>
+</body>
+</html>
